@@ -16,29 +16,3 @@
 |---|-------|------|---------|
 | 1 | [lab1](./lab1/) | Температурная компенсация ультразвукового дальномера | 8 (повышенный) |
 | 2 | lab2 | — | — |
-
-## Структура
-
-```text
-science-work/
-├── README.md
-├── lab1/
-│   ├── README.md
-│   ├── Отчёт.docx
-│   ├── data/
-│   │   ├── Блок_10см.md
-│   │   ├── Блок_30см.md
-│   │   └── Блок_50см.md
-│   ├── code/
-│   │   └── temperature_compensation.ino
-│   ├── graphs/
-│   │   ├── delta_vs_distance.png
-│   │   ├── raw_vs_comp.png
-│   │   ├── delta_series.png
-│   │   └── histogram_delta.png
-│   └── photos/
-│       ├── scheme_1.jpg
-│       └── scheme_2.jpg
-└── lab2/
-    └── ...
-```
