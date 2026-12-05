@@ -4,20 +4,18 @@ from pathlib import Path
 
 import numpy as np
 
-# --- Параметры фильтров (сопоставимое запаздывание) ---
-MA_WINDOW = 10  # окно скользящего среднего: запаздывание (N-1)/2 = 4.5 отсчёта
-ES_ALPHA = 0.18  # коэффициент ES: запаздывание (1-a)/a ~ 4.6 отсчёта
+# Параметры подобраны под равное запаздывание (~4.5 отсчета)
+MA_WINDOW = 10
+ES_ALPHA = 0.18
 
-ROOT = Path(__file__).resolve().parent.parent  # корень lab2/
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def read_series(path: Path) -> list[dict]:
-    """Парсит md-таблицу сырых данных, возвращает список строк-словарей.
-    Строки меток времени Serial Monitor, шапки и разделители пропускаются."""
+    # Парсим строки таблицы: | N | t | n | U | R |
     rows = []
     for line in path.read_text(encoding='utf-8').splitlines():
         cells = [c.strip() for c in line.split('|')]
-        # строка данных: | N | t | n | U | R |
         if len(cells) >= 6 and re.fullmatch(r'\d+', cells[1]):
             rows.append(
                 {
@@ -32,19 +30,17 @@ def read_series(path: Path) -> list[dict]:
 
 
 def moving_average(x: np.ndarray, window: int) -> np.ndarray:
-    """Каузальное MA: выход = среднее последних `window` отсчётов.
-    Первые (window-1) значений — NaN: окно ещё не заполнено."""
     n = len(x)
-    out = np.full(n, np.nan)
+    out = np.full(n, np.nan)  # Первые (window-1) значений будут NaN
     if n < window:
         return out
+    # Через cumsum считаем среднее быстрее, без цикла
     cumsum = np.cumsum(np.insert(x, 0, 0.0))
     out[window - 1 :] = (cumsum[window:] - cumsum[:-window]) / window
     return out
 
 
 def exp_smooth(x: np.ndarray, alpha: float) -> np.ndarray:
-    """ES: S_i = a*x_i + (1-a)*S_{i-1}, старт с первого измерения."""
     s = np.empty_like(x, dtype=float)
     s[0] = x[0]
     for i in range(1, len(x)):
@@ -53,28 +49,24 @@ def exp_smooth(x: np.ndarray, alpha: float) -> np.ndarray:
 
 
 def sigma(x: np.ndarray) -> float:
-    """СКО (несмещённая оценка)."""
-    return float(np.std(x, ddof=1))
+    return float(np.std(x, ddof=1))  # ddof=1 для несмещенной оценки
 
 
 def plateau_index(filtered: np.ndarray, plateau_level: float, tol: float = 1.5) -> int:
-    """Первый индекс (с нуля), после которого фильтр уже не отклоняется
-    от плато больше чем на tol ед. АЦП."""
+    # Ищем последний индекс, где отклонение от плато больше допуска
     dev = np.abs(filtered - plateau_level)
     bad = np.where(dev > tol)[0]
     return int(bad[-1]) + 1 if len(bad) else 0
 
 
 def step_metrics(raw: np.ndarray, ma: np.ndarray, es: np.ndarray):
-    """Метрики ступеньки. Запаздывание: насколько позже сырого сигнала
-    фильтр пересекает середину перепада. Уровни берутся по стабильным
-    участкам: до перехода — первые 30 замеров, после — последние 25."""
+    # Берем уровни по стабильным участкам: первые 30 и последние 25 замеров
     before = float(np.mean(raw[:30]))
     after = float(np.mean(raw[75:]))
     half = (before + after) / 2.0
 
     above = np.where(raw > half)[0]
-    raw_cross = int(above[0])  # индекс с нуля
+    raw_cross = int(above[0])
 
     def filt_cross(f: np.ndarray) -> int:
         idx = np.where(f[raw_cross:] > half)[0]
@@ -99,14 +91,11 @@ def step_metrics(raw: np.ndarray, ma: np.ndarray, es: np.ndarray):
 
 
 def max_lag(raw: np.ndarray, filtered: np.ndarray) -> float:
-    """Максимальное отставание фильтра от сырого сигнала во время перехода
-    (по модулю, в ед. АЦП). NaN-участок MA (незаполненное окно) исключается."""
-    mask = ~np.isnan(filtered)
+    mask = ~np.isnan(filtered)  # Отсекаем NaN в начале работы MA
     return float(np.max(np.abs(raw[mask] - filtered[mask])))
 
 
 def save_csv(path: Path, rows: list[dict], ma: np.ndarray, es: np.ndarray):
-    """Сырые данные + оба фильтра построчно, выровненные по N."""
     with open(path, 'w', newline='', encoding='utf-8') as f:
         w = csv.writer(f, delimiter=';')
         w.writerow(['N', 't_ms', 'raw_ADC', 'MA10_ADC', 'ES_a0.18_ADC'])
@@ -127,60 +116,55 @@ def main():
 
     static_rows = read_series(data_dir / 'Серия_1_статика.md')
     step_rows = read_series(data_dir / 'Серия_2_ступень.md')
+
     static = np.array([r['n'] for r in static_rows], dtype=float)
     step = np.array([r['n'] for r in step_rows], dtype=float)
 
     if len(static_rows) != 100 or len(step_rows) != 100:
         print(
-            f'ВНИМАНИЕ: ожидалось по 100 замеров, распознано '
-            f'{len(static_rows)} и {len(step_rows)}'
+            f'ВНИМАНИЕ: распознано {len(static_rows)} и {len(step_rows)} замеров вместо 100'
         )
 
-    # --- Фильтрация обеих серий ---
+    # Фильтрация
     ma_s = moving_average(static, MA_WINDOW)
     es_s = exp_smooth(static, ES_ALPHA)
     ma_d = moving_average(step, MA_WINDOW)
     es_d = exp_smooth(step, ES_ALPHA)
 
-    # --- Сохранение результатов ---
     save_csv(data_dir / 'Результаты_фильтрации_статика.csv', static_rows, ma_s, es_s)
     save_csv(data_dir / 'Результаты_фильтрации_ступень.csv', step_rows, ma_d, es_d)
 
-    # --- Метрики: статика ---
+    # Статика
     sig_raw = sigma(static)
-    sig_ma = sigma(ma_s[MA_WINDOW - 1 :])  # участок с заполненным окном
+    sig_ma = sigma(ma_s[MA_WINDOW - 1 :])
     sig_es = sigma(es_s)
+
     print('=' * 60)
     print('Серия 1 (статика): подавление джиттера')
     print(f'  Среднее сырого сигнала: {np.mean(static):.2f} ед. АЦП')
     print(f'  СКО сырое:              {sig_raw:.2f} ед. АЦП')
     print(
-        f'  СКО после MA({MA_WINDOW}):        {sig_ma:.2f} ед. АЦП '
-        f'(-{100 * (1 - sig_ma / sig_raw):.1f}%)'
+        f'  СКО после MA({MA_WINDOW}):        {sig_ma:.2f} ед. АЦП (-{100 * (1 - sig_ma / sig_raw):.1f}%)'
     )
     print(
-        f'  СКО после ES(a={ES_ALPHA}):       {sig_es:.2f} ед. АЦП '
-        f'(-{100 * (1 - sig_es / sig_raw):.1f}%)'
+        f'  СКО после ES(a={ES_ALPHA}):       {sig_es:.2f} ед. АЦП (-{100 * (1 - sig_es / sig_raw):.1f}%)'
     )
 
-    # --- Метрики: ступенька (нумерация замеров с единицы) ---
+    # Ступенька
     m = step_metrics(step, ma_d, es_d)
     print('=' * 60)
     print('Серия 2 (ступенька): реакция фильтров')
     print(f'  Уровень до / после: {m["before"]:.1f} / {m["after"]:.1f} ед. АЦП')
     print(f'  Середина перепада:  {m["half"]:.1f} ед. АЦП')
     print(
-        f'  Пересечение середины: сырой замер {m["raw_cross"] + 1}, '
-        f'MA {m["ma_cross"] + 1}, ES {m["es_cross"] + 1}'
+        f'  Пересечение середины: сырой замер {m["raw_cross"] + 1}, MA {m["ma_cross"] + 1}, ES {m["es_cross"] + 1}'
     )
     print(f'  Запаздывание: MA {m["ma_delay"]} отсч., ES {m["es_delay"]} отсч.')
     print(
-        f'  Выход на плато (±1.5 ед.): сырой замер {m["raw_plateau"] + 1}, '
-        f'MA {m["ma_plateau"] + 1}, ES {m["es_plateau"] + 1}'
+        f'  Выход на плато (±1.5 ед.): сырой замер {m["raw_plateau"] + 1}, MA {m["ma_plateau"] + 1}, ES {m["es_plateau"] + 1}'
     )
     print(
-        f'  Макс. отставание в переходе: MA {max_lag(step, ma_d):.0f}, '
-        f'ES {max_lag(step, es_d):.0f} ед. АЦП'
+        f'  Макс. отставание в переходе: MA {max_lag(step, ma_d):.0f}, ES {max_lag(step, es_d):.0f} ед. АЦП'
     )
     print('=' * 60)
     print('CSV сохранены в data/')
